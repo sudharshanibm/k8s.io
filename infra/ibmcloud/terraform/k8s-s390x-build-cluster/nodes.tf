@@ -96,6 +96,11 @@ resource "ibm_is_instance" "control_plane" {
 }
 
 resource "ibm_is_instance" "compute" {
+  # Data volumes are managed by individual attachment resources.
+  lifecycle {
+    ignore_changes = [volumes]
+  }
+
   for_each = local.compute_nodes
 
   name           = "worker-s390x-${each.key}"

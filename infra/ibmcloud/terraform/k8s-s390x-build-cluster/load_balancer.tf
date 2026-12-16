@@ -19,6 +19,10 @@ resource "ibm_is_lb" "public" {
   subnets         = [data.ibm_is_subnet.subnet.id]
   resource_group  = data.ibm_resource_group.resource_group.id
   security_groups = [data.ibm_is_security_group.control_plane_sg.id]
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "ibm_is_lb_pool" "k8s_api_pool" {

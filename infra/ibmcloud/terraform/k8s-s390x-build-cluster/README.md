@@ -68,10 +68,8 @@ terraform output
 ```
 
 **7. Set up the Kubernetes cluster using ansible**
-Clone the repository `https://github.com/kubernetes-sigs/provider-ibmcloud-test-infra` and change the directory to `kubetest2-tf/data/k8s-ansible`:
-```
-cd kubetest2-tf/data/k8s-ansible
-```
+Use the standalone [k8s-ansible](https://github.com/linux-on-ibm-z/k8s-ansible)
+checkout and run the installation from its root. For new workers, see [Worker runtime storage](#worker-runtime-storage) before running the playbook.
 
 **8. Install ansible on the deployer VM**
 ```
@@ -132,3 +130,30 @@ bastion_private_ip: 192.168.100.2
 ```
 ansible-playbook -v -i examples/k8s-build-cluster/hosts.yml install-k8s-ha.yaml -e @group_vars/bastion_configuration --extra-vars @group_vars/all
 ```
+
+### Worker runtime storage
+
+The API load balancer is protected from Terraform destruction. Review any planned
+replacements before applying. For a fresh cluster, set `create_worker_runtime_disks = true` in your
+Terraform inputs and keep it enabled for that build state. This creates
+one 100 GiB `10iops-tier` disk per worker. The default leaves unmanaged
+disks alone. Disabling the flag after initial provisioning plans deletion of
+the managed volumes. Back up their contents before removing them. Verify the IBM COS bucket and
+state key before planning, especially if the working directory was previously
+initialized against the test bucket.
+
+Use the standalone `k8s-ansible` worker storage role. After Terraform
+attaches the disks, export the per-worker inventory from this directory.
+Use an absolute path for the output file so it is available from the Ansible checkout.
+
+```bash
+terraform output -json worker_runtime_storage | jq '{worker_runtime_storage: .}' > /path/to/worker-runtime-storage.json
+```
+
+Add `--extra-vars @/path/to/worker-runtime-storage.json` to the usual
+`install-k8s-ha.yaml` invocation. On each new worker, the Ansible runtime role
+matches the IBM attachment ID, mounts its ext4 filesystem by UUID, and
+configures containerd before its first start. The roots are
+`/mnt/s390x-tier10-workerN/containerd` and
+`/mnt/s390x-infra-tier10/containerd` for worker 5. Plan a separate restore if
+you need the contents of the original disks.
