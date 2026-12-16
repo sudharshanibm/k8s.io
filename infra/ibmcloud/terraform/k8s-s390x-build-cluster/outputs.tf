@@ -41,3 +41,18 @@ output "subnet_cidr" {
   description = "CIDR block of the public subnet"
   value       = data.ibm_is_subnet.subnet.ipv4_cidr_block
 }
+
+output "worker_csi_metadata" {
+  description = "Build API endpoint and worker identities for VPC CSI node labeling"
+  value = {
+    server = "https://${ibm_is_lb.public.hostname}:${var.api_server_port}"
+    workers = {
+      for instance in ibm_is_instance.compute : instance.name => {
+        instance_id = instance.id
+        internal_ip = instance.primary_network_interface[0].primary_ipv4_address
+        region      = var.region
+        zone        = instance.zone
+      }
+    }
+  }
+}
