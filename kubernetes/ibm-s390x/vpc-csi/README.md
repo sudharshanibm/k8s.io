@@ -17,7 +17,12 @@ Review the intended workers, then repeat the second command with `--apply`. The 
 
 ## Deploy and verify
 
-The ExternalSecret uses the dedicated IBM Cloud credential through `secretstore-ibm-k8s`. It owns `storage-secret-store`. The reload CronJob rolls the two workloads when the configuration changes. Argo CD ignores only their generated credential checksums. Confirm pruning explicitly for the driver, workloads, class and ExternalSecret.
+The ExternalSecret uses the dedicated IBM Cloud credential through `secretstore-ibm-k8s`.
+It owns `storage-secret-store` in `kube-system`. Both driver service accounts can
+read this named Secret. The node agent reads instance metadata from its Node.
+The reload CronJob rolls the two workloads when the configuration changes.
+Argo CD ignores their generated credential checksums. Pruning the workloads,
+driver, class or ExternalSecret requires explicit confirmation.
 
 ```sh
 kubectl kustomize kubernetes/ibm-s390x/kube-system
@@ -31,4 +36,15 @@ kubectl -n kube-system wait --for=condition=Ready externalsecret/storage-secret-
 kubectl -n kube-system rollout status deployment/ibm-vpc-block-csi-controller
 kubectl -n kube-system rollout status daemonset/ibm-vpc-block-csi-node
 kubectl get csinode,storageclass
+```
+
+Check the driver identities after syncing. Each should be able to read the
+storage configuration and should be denied cluster-wide Secret listing.
+
+```sh
+for account in ibm-vpc-block-controller-sa ibm-vpc-block-node-sa vpc-csi-credential-reload; do
+  identity="system:serviceaccount:kube-system:$account"
+  kubectl auth can-i get secret/storage-secret-store -n kube-system --as="$identity"
+  kubectl auth can-i list secrets --all-namespaces --as="$identity"
+done
 ```

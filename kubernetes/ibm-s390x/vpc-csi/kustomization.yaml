@@ -4,6 +4,7 @@ namespace: kube-system
 resources:
   # Pin upstream manifests; do not consume a moving master branch.
   - https://github.com/kubernetes-sigs/ibm-vpc-block-csi-driver//deploy/kubernetes/driver/kubernetes/overlays/stage?ref=3fff6454169aca35961993b49fae98ade600ad24
+  - driver-access.yaml
   - storageclass.yaml
   - credential-reload.yaml
 configMapGenerator:
@@ -22,6 +23,7 @@ patches:
       metadata:
         name: storage-secret-store
         namespace: kube-system
+  - path: cluster-roles.yaml
   - path: controller.yaml
   - path: node.yaml
   - target:

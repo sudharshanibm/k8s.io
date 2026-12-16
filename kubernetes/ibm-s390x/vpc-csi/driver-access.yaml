@@ -1,0 +1,29 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ibm-vpc-block-driver-config
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [storage-secret-store]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [ibm-vpc-block-csi-configmap, addon-vpc-block-csi-driver-configmap]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ibm-vpc-block-driver-config
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ibm-vpc-block-driver-config
+subjects:
+  - kind: ServiceAccount
+    name: ibm-vpc-block-controller-sa
+    namespace: kube-system
+  - kind: ServiceAccount
+    name: ibm-vpc-block-node-sa
+    namespace: kube-system
