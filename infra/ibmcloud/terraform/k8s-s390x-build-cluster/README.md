@@ -1,159 +1,44 @@
-# _TF: IBM K8s s390x Build Cluster_
-These terraform resources define a IBM Cloud project containing a s390xVS cluster intended to serve as a "build cluster" for prow.k8s.io.
+# IBM Cloud s390x build cluster
 
----
-## Initial Setup
+Start with the [s390x setup and inventory tools](../../s390x). Provision the
+[foundation](../k8s-s390x-infra-setup) separately for a new environment.
+For a rebuild, confirm the existing state, region, VPC, subnet, groups,
+Secrets Manager instance and API endpoint. Keep the load balancer, listener,
+pool and floating IP. Do not destroy the entire stack.
 
-### Supporting infrastructure
+Use a dedicated operator shell with COS HMAC credentials, Terraform 1.13,
+`TF_VAR_ibmcloud_api_key` and `TF_VAR_secrets_manager_id`. Use an independent
+copy of the operator's Ed25519 public key to verify the public value stored in
+Secrets Manager. Keep the private key outside Terraform and job inputs.
 
-#### Deploy k8s-infra-setup resources
-
-- this covers things like Resource Group, s390x Virtual Server Instances, Virtual Private Cloud, IBM Cloud Secret Manager Secrets, etc.
-- Once the deployment successfully completes, the `secrets_manager_id` will be generated and should be used in the subsequent steps.
-
----
-#### Deploy k8s-s390x-build-cluster resources
-
-**1. Navigate to the correct directory**
-<br> You need to be in the `k8s-s390x-build-cluster` directory to run the automation.
-
-**2. Export COS Secrets**
-<br> Export `access_key` and `secret_key` as environment variables.
-```
-export AWS_ACCESS_KEY_ID="<HMAC_ACCESS_KEY_ID>"
-export AWS_SECRET_ACCESS_KEY="<HMAC_SECRET_ACCESS_KEY>"
+```bash
+# From the repository root, with ADMIN set to the local key path
+T="$PWD/infra/ibmcloud/terraform/k8s-s390x-build-cluster"
+export TF_VAR_build_public_key_sha256="$(python3 infra/ibmcloud/s390x/ops.py hash "${ADMIN:?}.pub")"
+export TF_VAR_create_worker_runtime_disks=true
+terraform -chdir="$T" init -input=false
+terraform -chdir="$T" validate
+terraform -chdir="$T" plan -input=false -detailed-exitcode
 ```
 
-**3. Initialize Terraform**
-<br> Execute the following command to initialize Terraform in your project directory. This command will download the necessary provider plugins and prepare the working environment.
-```
-terraform init -reconfigure
-```
-
-**4. Check the `variables.tf` file**
-<br> Open the `variables.tf` file to review all the available variables. This file lists all customizable inputs for your Terraform configuration.
-
-`ibmcloud_api_key`, `secrets_manager_id` are the only required variables that you must set in order to proceed. You can set this key either by adding it to your `var.tfvars` file or by exporting it as an environment variable.
-
-**Option 1:** Set in `var.tfvars` file
-Create `var.tfvars` file and set the following variables in `var.tfvars` file:
-```
-ibmcloud_api_key    = "<YOUR_API_KEY>"
-secrets_manager_id  = "<SECRETS_MANAGER_ID>"
-```
-Tip: To get the secrets_manager_id (GUID) for IBM Cloud Secrets Manager instance:
-```
-ibmcloud resource service-instances --service-name secrets-manager --output JSON | \
-jq -r '.[] | select(.name | contains("k8s-s390x")) | .guid'
-```
-**Option 2:** Export as an environment variable
-Alternatively, you can export above as an environment variable before running Terraform:
-```
-export TF_VAR_ibmcloud_api_key="<YOUR_API_KEY>"
-export TF_VAR_secrets_manager_id=$(ibmcloud resource service-instances --service-name secrets-manager --output JSON | \
-jq -r '.[] | select(.name | contains("k8s-s390x")) | .guid')
-```
-
-**5. Run Terraform Apply**
-<br> After setting the necessary variables (particularly the API_KEY), execute the following command to apply the Terraform configuration and provision the infrastructure:
-```
-terraform apply -var-file var.tfvars
-```
-Terraform will display a plan of the actions it will take, and you'll be prompted to confirm the execution. Type `yes` to proceed.
-
-**6. Get Output Information**
-<br> Once the infrastructure has been provisioned, use the terraform output command to list details about the provisioned resources.
-```
-terraform output
-```
-
-**7. Set up the Kubernetes cluster using ansible**
-Use the standalone [k8s-ansible](https://github.com/linux-on-ibm-z/k8s-ansible)
-checkout and run the installation from its root. For new workers, see [Worker runtime storage](#worker-runtime-storage) before running the playbook.
-
-**8. Install ansible on the deployer VM**
-```
-dnf install ansible -y
-```
-
-**9. Update the fields under `group_vars/all` to include the Kubernetes version to install**
-<br> The following lines will update the version to the latest stable release of Kubernetes. You can modify it accordingly to set up the CI (alpha) version.
-```
-K8S_VERSION=$(curl -Ls https://dl.k8s.io/release/stable.txt)
-LOADBALANCER_EP=<mention the loadbalancer endpoint obtained from terraform output>
-sed -i \
--e "s/^directory: .*/directory: release/" \
--e "s/build_version: .*/build_version: $K8S_VERSION/" \
--e "s/release_marker: .*/release_marker: $K8S_VERSION/" \
--e "s/loadbalancer: .*/loadbalancer: $LOADBALANCER_EP/" group_vars/all
-```
-
-**10. Update the fields under `examples/k8s-build-cluster/hosts.yml` to contain IP addresses of the VMs to set up Kubernetes**
-```
-For example:
-
-[bastion]
-56.77.34.6
-
-[masters]
-192.168.100.3
-192.168.100.4
-
-[workers]
-192.168.100.5
-192.168.100.6
-192.168.100.7
-
-[all:vars]
-# Use k8s-admin user instead of root (required as of Feb 23, 2026)
-ansible_user=k8s-admin
-ansible_become=yes
-ansible_become_method=sudo
-# Note: ansible_become_user is NOT set to root - sudo uses current user with elevated privileges
-
-[workers:vars]
-ansible_ssh_common_args='-o ProxyCommand="ssh -W %h:%p -i <path/to/private-key> -q k8s-admin@56.77.34.6" -i <path/to/private-key>'
-
-[masters:vars]
-ansible_ssh_common_args='-o ProxyCommand="ssh -W %h:%p -i <path/to/private-key> -q k8s-admin@56.77.34.6" -i <path/to/private-key>'
-```
-
-**11. Update the fields under `group_vars/bastion_configuration` to contain the information of the private network.**
-```
-For example:
-
-bastion_private_gateway: 192.168.100.1
-bastion_private_ip: 192.168.100.2
-```
-
-**12. Trigger the installation using ansible**
-```
-ansible-playbook -v -i examples/k8s-build-cluster/hosts.yml install-k8s-ha.yaml -e @group_vars/bastion_configuration --extra-vars @group_vars/all
-```
+A clean production baseline returns zero. Stop on unexpected drift. The
+bootstrap stack also takes `build_ssh_public_key` when it is managed separately.
+IBM Cloud uses the SSH registration and cloud-init at first boot. Update
+authorized keys separately on existing machines and test an independent
+connection before removing any old authorization.
 
 ### Worker runtime storage
 
-The API load balancer is protected from Terraform destruction. Review any planned
-replacements before applying. For a fresh cluster, set `create_worker_runtime_disks = true` in your
-Terraform inputs and keep it enabled for that build state. This creates
-one 100 GiB `10iops-tier` disk per worker. The default leaves unmanaged
-disks alone. Disabling the flag after initial provisioning plans deletion of
-the managed volumes. Back up their contents before removing them. Verify the IBM COS bucket and
-state key before planning, especially if the working directory was previously
-initialized against the test bucket.
+Keep the disk flag enabled on a cluster with managed worker disks. Disabling
+it plans their removal. Each worker has one 100 GiB 10iops-tier disk. The HA
+playbook mounts it by UUID and sets the containerd root to
+`/mnt/s390x-tier10-workerN/containerd`. Worker 5 uses
+`/mnt/s390x-infra-tier10/containerd`. Re-export the storage and CSI inventories
+after replacement. Treat application data on retained volumes separately.
 
-Use the standalone `k8s-ansible` worker storage role. After Terraform
-attaches the disks, export the per-worker inventory from this directory.
-Use an absolute path for the output file so it is available from the Ansible checkout.
+### Installing Kubernetes
 
-```bash
-terraform output -json worker_runtime_storage | jq '{worker_runtime_storage: .}' > /path/to/worker-runtime-storage.json
-```
-
-Add `--extra-vars @/path/to/worker-runtime-storage.json` to the usual
-`install-k8s-ha.yaml` invocation. On each new worker, the Ansible runtime role
-matches the IBM attachment ID, mounts its ext4 filesystem by UUID, and
-configures containerd before its first start. The roots are
-`/mnt/s390x-tier10-workerN/containerd` and
-`/mnt/s390x-infra-tier10/containerd` for worker 5. Plan a separate restore if
-you need the contents of the original disks.
+Use the pinned standalone HA playbook, generated inventory and explicit
+release inputs from the [setup tools](../../s390x). Install the Prow policy
+before accepting jobs. Validate the API, all 15 nodes, worker pools and
+[CSI registrations](../../../../kubernetes/ibm-s390x/vpc-csi) before handoff.

@@ -17,3 +17,12 @@ variable "resource_group_id" {
   description = "The ID of the IBM Cloud resource group where resources will be created"
   type        = string
 }
+
+variable "build_ssh_public_key" {
+  description = "Public half of the operator-managed Ed25519 build key."
+  type        = string
+  validation {
+    condition     = can(regex("^ssh-ed25519 [A-Za-z0-9+/=]+( [^\n]*)?$", trimspace(var.build_ssh_public_key)))
+    error_message = "Supply the dedicated build public key only."
+  }
+}

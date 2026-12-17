@@ -18,5 +18,5 @@ output "k8s_secrets_manager_id" {
 }
 
 output "k8s_z_ssh_public_key" {
-  value = tls_private_key.private_key.public_key_openssh
+  value = trimspace(var.build_ssh_public_key)
 }

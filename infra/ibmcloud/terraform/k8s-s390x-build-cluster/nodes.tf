@@ -34,9 +34,31 @@ locals {
     }
   }
 }
-resource "ibm_is_ssh_key" "k8s_ssh_key" {
-  name           = "k8s-s390x-ssh-key"
-  public_key     = data.ibm_sm_arbitrary_secret.ssh_public_key.payload
+# Keep the previous public registration while instances still reference it.
+removed {
+  from = ibm_is_ssh_key.k8s_ssh_key
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+locals {
+  build_ssh_public_key = trimspace(data.ibm_sm_arbitrary_secret.ssh_public_key.payload)
+}
+
+resource "ibm_is_ssh_key" "build" {
+  lifecycle {
+    create_before_destroy = true
+    precondition {
+      condition     = sha256(local.build_ssh_public_key) == var.build_public_key_sha256
+      error_message = "The build public key does not match the operator-approved key."
+    }
+  }
+
+  name           = "k8s-s390x-build-admin-${substr(sha256(local.build_ssh_public_key), 0, 12)}"
+  public_key     = local.build_ssh_public_key
+  type           = "ed25519"
   resource_group = data.ibm_resource_group.resource_group.id
 }
 
@@ -48,7 +70,7 @@ resource "ibm_is_instance" "control_plane" {
   zone           = var.zone
   profile        = each.value.profile
   image          = data.ibm_is_image.os_image.id
-  keys           = [ibm_is_ssh_key.k8s_ssh_key.id]
+  keys           = [ibm_is_ssh_key.build.id]
   resource_group = data.ibm_resource_group.resource_group.id
 
   primary_network_interface {
@@ -61,6 +83,12 @@ resource "ibm_is_instance" "control_plane" {
     size = each.value.boot_volume.size
   }
 
+  # Cloud-init is only used when a VSI is created.
+  lifecycle {
+    # VPC injects keys only at first boot. Rotate existing hosts separately.
+    ignore_changes = [keys, user_data]
+  }
+
   user_data = <<-EOF
               #cloud-config
               package_update: true
@@ -70,10 +98,11 @@ resource "ibm_is_instance" "control_plane" {
               users:
                 - name: k8s-admin
                   gecos: Kubernetes Administrator
-                  groups: wheel, sudo
+                  groups: [sudo]
                   shell: /bin/bash
+                  lock_passwd: true
                   ssh_authorized_keys:
-                    - ${data.ibm_sm_arbitrary_secret.ssh_public_key.payload}
+                    - ${local.build_ssh_public_key}
               
               write_files:
                 - path: /etc/ssh/sshd_config.d/99-security.conf
@@ -90,17 +119,12 @@ resource "ibm_is_instance" "control_plane" {
                   permissions: '0440'
               
               runcmd:
-                - [systemctl, restart, sshd]
+                - [systemctl, reload, ssh]
                 - [hostnamectl, set-hostname, "control-plane-s390x-${each.key}.s390x-vpc.cloud.ibm.com"]
               EOF
 }
 
 resource "ibm_is_instance" "compute" {
-  # Data volumes are managed by individual attachment resources.
-  lifecycle {
-    ignore_changes = [volumes]
-  }
-
   for_each = local.compute_nodes
 
   name           = "worker-s390x-${each.key}"
@@ -108,7 +132,7 @@ resource "ibm_is_instance" "compute" {
   zone           = var.zone
   profile        = each.value.profile
   image          = data.ibm_is_image.os_image.id
-  keys           = [ibm_is_ssh_key.k8s_ssh_key.id]
+  keys           = [ibm_is_ssh_key.build.id]
   resource_group = data.ibm_resource_group.resource_group.id
 
   primary_network_interface {
@@ -121,6 +145,12 @@ resource "ibm_is_instance" "compute" {
     size = each.value.boot_volume.size
   }
 
+  # Cloud-init is only used at creation. Data attachments have separate owners.
+  lifecycle {
+    # VPC injects keys only at first boot. Rotate existing hosts separately.
+    ignore_changes = [keys, user_data, volumes]
+  }
+
   user_data = <<-EOF
               #cloud-config
               package_update: true
@@ -130,10 +160,11 @@ resource "ibm_is_instance" "compute" {
               users:
                 - name: k8s-admin
                   gecos: Kubernetes Administrator
-                  groups: wheel, sudo
+                  groups: [sudo]
                   shell: /bin/bash
+                  lock_passwd: true
                   ssh_authorized_keys:
-                    - ${data.ibm_sm_arbitrary_secret.ssh_public_key.payload}
+                    - ${local.build_ssh_public_key}
               
               write_files:
                 - path: /etc/ssh/sshd_config.d/99-security.conf
@@ -150,7 +181,7 @@ resource "ibm_is_instance" "compute" {
                   permissions: '0440'
               
               runcmd:
-                - [systemctl, restart, sshd]
+                - [systemctl, reload, ssh]
                 - [hostnamectl, set-hostname, "worker-s390x-${each.key}.s390x-vpc.cloud.ibm.com"]
               EOF
 }

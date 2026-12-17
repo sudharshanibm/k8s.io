@@ -67,26 +67,22 @@ resource "ibm_sm_iam_credentials_secret" "secret_rotator" {
   ttl = "91800"
 }
 
-# RSA key of size 4096 bits
-resource "tls_private_key" "private_key" {
-  algorithm = "RSA"
-  rsa_bits  = 4096
-}
+# Keep retired secret IDs without generating long-lived private keys in state.
 
 resource "ibm_sm_arbitrary_secret" "ssh_private_key" {
   name        = "prow-job-ssh-private-key"
-  description = "Private SSH key used for authenticating and securely connecting to servers or systems during the execution of Prow jobs."
+  description = "Retired SSH entry retained for historical reference."
   instance_id = var.secrets_manager_id
   region      = local.secrets_manager_region
   labels      = ["prow-job-ssh-private-key"]
-  payload     = tls_private_key.private_key.private_key_openssh
+  payload     = "RETIRED - no static SSH private key"
 }
 
 resource "ibm_sm_arbitrary_secret" "ssh_public_key" {
   name        = "prow-job-ssh-public-key"
-  description = "Public SSH key used for securely authenticating Prow jobs by allowing access to servers or systems during job execution."
+  description = "Retired SSH entry retained for historical reference."
   instance_id = var.secrets_manager_id
   region      = local.secrets_manager_region
   labels      = ["prow-job-ssh-public-key"]
-  payload     = tls_private_key.private_key.public_key_openssh
+  payload     = "RETIRED - per-job public keys only"
 }

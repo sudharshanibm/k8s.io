@@ -1,0 +1,90 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  namespace: test-pods
+  name: boskos-preclean
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  namespace: test-pods
+  name: boskos-preclean
+rules:
+  - apiGroups: ["boskos.k8s.io"]
+    resources: ["resources"]
+    resourceNames:
+      - k8s-s390x-test-vpc-eu-de-1
+      - k8s-s390x-test-vpc-eu-de-2
+      - k8s-s390x-test-vpc-eu-de-3
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  namespace: test-pods
+  name: boskos-preclean
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: boskos-preclean
+subjects:
+  - kind: ServiceAccount
+    namespace: test-pods
+    name: boskos-preclean
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  namespace: test-pods
+  name: boskos-preclean
+spec:
+  schedule: "25 0-23/2 * * *"
+  timeZone: America/Los_Angeles
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 600
+      backoffLimit: 0
+      template:
+        spec:
+          serviceAccountName: boskos-preclean
+          restartPolicy: Never
+          nodeSelector:
+            kubernetes.io/arch: s390x
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: preclean
+              image: docker.io/library/python:3.13-alpine@sha256:2d9aefe2fef018a7eb2c13064c89c71929800fd2e5dccdbf52ea5da5bb8d929a
+              command: [python3, -B, /opt/boskos/boskos-preclean.py]
+              resources:
+                requests:
+                  cpu: 20m
+                  memory: 32Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: script
+                  mountPath: /opt/boskos
+                  readOnly: true
+                - name: ibm
+                  mountPath: /var/run/boskos-ibm
+                  readOnly: true
+          volumes:
+            - name: script
+              configMap:
+                name: boskos-preclean
+            - name: ibm
+              secret:
+                secretName: boskos-janitor-api-key
+                defaultMode: 0440

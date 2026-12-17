@@ -16,3 +16,7 @@
 - mkumatag
 - Prajyot-Parab
 - Rajalakshmi-Girish
+
+## Preparing the s390x deployment
+
+Use the [operator tools](../../infra/ibmcloud/s390x) to prepare the HA installer and render the Prow manifests with the target resource identifiers. Verify the worker assignments and the admission binding before enabling CI.

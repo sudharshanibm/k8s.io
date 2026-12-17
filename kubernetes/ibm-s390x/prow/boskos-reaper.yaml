@@ -1,6 +1,7 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
+  namespace: test-pods
   name: boskos-reaper
   labels:
     app: boskos-reaper

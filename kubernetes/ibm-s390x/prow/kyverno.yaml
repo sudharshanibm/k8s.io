@@ -1,6 +1,7 @@
 apiVersion: kyverno.io/v1
 kind: Policy
 metadata:
+  namespace: test-pods
   name: prow
 spec:
   background: false
@@ -91,6 +92,7 @@ spec:
 apiVersion: v1
 kind: ConfigMap
 metadata:
+  namespace: test-pods
   name: google-adc
 data:
   adc.json: |

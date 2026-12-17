@@ -1,14 +1,21 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-namespace: test-pods
 
 resources:
   - boskos-janitor.yaml
+  - boskos-preclean.yaml
   - boskos-reaper.yaml
   - boskos-resources-configmap.yaml
   - boskos.yaml
   - kyverno.yaml
   - limit-range.yaml
   - secrets.yaml
+  - workload-boundaries.yaml
   - oidc.yaml
   - test-pods-poddisruptionbudget.yaml
+
+configMapGenerator:
+  - name: boskos-preclean
+    namespace: test-pods
+    files:
+      - boskos-preclean.py

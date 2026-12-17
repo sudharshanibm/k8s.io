@@ -32,7 +32,7 @@ resource "ibm_is_instance" "bastion" {
   zone           = var.zone
   profile        = each.value.profile
   image          = data.ibm_is_image.os_image.id
-  keys           = [ibm_is_ssh_key.k8s_ssh_key.id]
+  keys           = [ibm_is_ssh_key.build.id]
   resource_group = data.ibm_resource_group.resource_group.id
 
   primary_network_interface {
@@ -44,6 +44,12 @@ resource "ibm_is_instance" "bastion" {
   boot_volume {
     name = "boot-vol-bastion-${each.key}"
     size = each.value.boot_volume.size
+  }
+
+  # Cloud-init is only used when a VSI is created.
+  lifecycle {
+    # VPC injects keys only at first boot. Rotate existing hosts separately.
+    ignore_changes = [keys, user_data]
   }
 
   user_data = <<-EOF
@@ -59,10 +65,11 @@ resource "ibm_is_instance" "bastion" {
               users:
                 - name: k8s-admin
                   gecos: Kubernetes Administrator
-                  groups: wheel, sudo
+                  groups: [sudo]
                   shell: /bin/bash
+                  lock_passwd: true
                   ssh_authorized_keys:
-                    - ${data.ibm_sm_arbitrary_secret.ssh_public_key.payload}
+                    - ${local.build_ssh_public_key}
               
               write_files:
                 - path: /etc/ssh/sshd_config.d/99-bastion.conf
@@ -100,7 +107,7 @@ resource "ibm_is_instance" "bastion" {
                 - [iptables, -A, FORWARD, -i, eth0, -o, eth1, -m, state, --state, RELATED,ESTABLISHED, -j, ACCEPT]
                 - [netfilter-persistent, save]
                 - [systemctl, restart, systemd-networkd]
-                - [systemctl, restart, sshd]
+                - [systemctl, reload, ssh]
                 - [hostnamectl, set-hostname, "bastion-s390x-${each.key}.s390x-vpc.cloud.ibm.com"]
                 - [echo, "bastion-s390x-${each.key}.s390x-vpc.cloud.ibm.com", ">", /etc/hostname]
                 - [sed, -i, "s/^127.0.1.1.*/127.0.1.1\tbastion-s390x-${each.key}.s390x-vpc.cloud.ibm.com/", /etc/hosts]

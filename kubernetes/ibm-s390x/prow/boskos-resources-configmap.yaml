@@ -10,4 +10,5 @@ data:
       type: vpc-service
 kind: ConfigMap
 metadata:
+  namespace: test-pods
   name: resources

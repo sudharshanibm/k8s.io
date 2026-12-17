@@ -13,9 +13,8 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 */
-
 variable "create_worker_runtime_disks" {
-  description = "Manage a persistent 100 GiB runtime disk for each worker"
+  description = "Create new runtime disks for a fresh build cluster"
   type        = bool
   default     = false
 }

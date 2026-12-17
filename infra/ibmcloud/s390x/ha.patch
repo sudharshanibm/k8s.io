@@ -1,0 +1,159 @@
+diff --git a/README.md b/README.md
+index 460fb936ca157d0ed711908a3ae31e554b39184f..973c3b8b90dfc11a9d3d1177c088c717b6a38cfc 100644
+--- a/README.md
++++ b/README.md
+@@ -53 +53,7 @@ ansible-playbook -i "$INVENTORY" install-k8s-ha.yaml \
+ ```
++
++### s390x Prow worker isolation
++
++Set `s390x_prow_build: true` and supply the operator SSH identity and known-hosts file in your protected inventory. Set `s390x_prow_policy_file` to the absolute controller path of `kubernetes/ibm-s390x/prow/workload-boundaries.yaml` in the matching k8s.io checkout. The `prow_isolation` tasks run on the first control plane after installation. They require a nonempty and disjoint list of workers for each pool. Adjust `s390x_prow_pools` only after checking the inventory.
++
++Reconcile the policy and verify its Deny binding before connecting Prow. Check all existing pods when reserving an existing machine. NoSchedule affects future placement only.
+diff --git a/examples/k8s-build-cluster/s390x.yaml b/examples/k8s-build-cluster/s390x.yaml
+index 90b3d8e9b04fccdddc9dec66c620e043efb0ea24..cc89df1fb62df9b7ec1bbe6183611ea505237317 100644
+--- a/examples/k8s-build-cluster/s390x.yaml
++++ b/examples/k8s-build-cluster/s390x.yaml
+@@ -20 +20,2 @@ bootstrap_token: ''
+ enable_issuer_discovery: true
++s390x_prow_build: true
+diff --git a/group_vars/all b/group_vars/all
+index 8ac5c6d44a73fb80c669277e6d915eb6646e2bd4..c3fa35ce6b53083cef06d9d701ee65e243aa7b29 100644
+--- a/group_vars/all
++++ b/group_vars/all
+@@ -3,3 +3,3 @@ ansible_connection: ssh
+ ansible_user: root
+-ansible_ssh_extra_args: '-o StrictHostKeyChecking=no'
++ansible_ssh_extra_args: "{{ '-o StrictHostKeyChecking=yes -o IdentitiesOnly=yes' if s390x_prow_build | default(false) | bool else '-o StrictHostKeyChecking=no' }}"
+ ansible_ssh_private_key_file: "{{ ssh_private_key }}"
+@@ -92 +92,5 @@ cni_plugins_tarball: "cni-plugins-linux-{{ ansible_architecture }}-{{ cni_plugin
+ nfs_directory: "/var/nfsshare"
++
++s390x_prow_pools:
++  presubmit: [worker-s390x-9]
++  conformance: [worker-s390x-2, worker-s390x-8]
+diff --git a/install-k8s-ha.yaml b/install-k8s-ha.yaml
+index bb6cff0efaa2e2f2131f6ab963298572eeff2b9d..bc4d9ab4f114533af4010d5bfc535467798ce5ef 100644
+--- a/install-k8s-ha.yaml
++++ b/install-k8s-ha.yaml
+@@ -1 +1,35 @@
++- name: Preflight access validation
++  hosts: all
++  gather_facts: yes
++  any_errors_fatal: true
++  tasks:
++    - name: Validate SSH connectivity
++      ping:
++      vars:
++        ansible_become: false
++
++    - name: Validate remote user
++      command: whoami
++      register: ssh_user
++      changed_when: false
++      vars:
++        ansible_become: false
++
++    - name: Validate sudo access
++      command: whoami
++      become: true
++      register: sudo_user
++      changed_when: false
++
++    - name: Ensure preprovisioned s390x hosts use k8s-admin
++      assert:
++        that:
++          - ssh_user.stdout == 'k8s-admin'
++          - sudo_user.stdout == 'root'
++        fail_msg: >-
++          Expected preprovisioned s390x access via k8s-admin with passwordless sudo.
++          Got ssh_user={{ ssh_user.stdout }} sudo_user={{ sudo_user.stdout }} on {{ inventory_hostname }}.
++          Fix bastion-to-node SSH before running the installer.
++      when: ansible_architecture == 's390x'
++
+ - name: Setup Networking on the control-plane, compute and bastion nodes.
+@@ -63 +97,14 @@
+       when: cni_provider == "flannel"
++
++- name: Protect Prow scheduling on the s390x build cluster
++  hosts: masters
++  gather_facts: false
++  become: true
++  any_errors_fatal: true
++  tags: [prow_isolation]
++  tasks:
++    - name: Configure the build worker pools once before connecting Prow
++      ansible.builtin.include_tasks: tasks/prow-isolation.yaml
++      when:
++        - inventory_hostname == groups['masters'][0]
++        - "'worker-s390x-9' in groups.get('workers', []) or s390x_prow_build | default(false) | bool"
+diff --git a/tasks/prow-isolation.yaml b/tasks/prow-isolation.yaml
+new file mode 100644
+index 0000000000000000000000000000000000000000..81788357b31b0bca7d6d19bbad43150948e9bbe0
+--- /dev/null
++++ b/tasks/prow-isolation.yaml
+@@ -0,0 +1,64 @@
++- name: Require the reviewed policy and distinct worker lists
++  ansible.builtin.assert:
++    that:
++      - s390x_prow_policy_file is defined
++      - s390x_prow_policy_file is file
++      - selected_workers | length == (selected_workers | unique | length)
++      - selected_workers | difference(groups['workers']) | length == 0
++      - s390x_prow_pools.presubmit | length > 0
++      - s390x_prow_pools.conformance | length > 0
++  vars:
++    selected_workers: "{{ s390x_prow_pools.values() | list | flatten }}"
++
++- name: Install admission protection before labeling workers
++  ansible.builtin.command:
++    argv:
++      - kubectl
++      - --kubeconfig=/etc/kubernetes/admin.conf
++      - apply
++      - --server-side
++      - --field-manager=s390x-prow-bootstrap
++      - -f
++      - "-"
++    stdin: "{{ lookup('ansible.builtin.file', s390x_prow_policy_file) }}"
++  register: admission
++  changed_when: "'created' in admission.stdout or 'configured' in admission.stdout"
++
++- name: Wait for every selected worker
++  ansible.builtin.command:
++    argv:
++      - kubectl
++      - --kubeconfig=/etc/kubernetes/admin.conf
++      - wait
++      - --for=condition=Ready
++      - --timeout=300s
++      - "node/{{ item }}"
++  loop: "{{ s390x_prow_pools.values() | list | flatten }}"
++  changed_when: false
++
++- name: Reserve workers for their assigned pool
++  ansible.builtin.command:
++    argv:
++      - kubectl
++      - --kubeconfig=/etc/kubernetes/admin.conf
++      - taint
++      - nodes
++      - "{{ item.1 }}"
++      - "s390x.k8s.io/pool={{ item.0.key }}:NoSchedule"
++      - --overwrite
++  loop: "{{ s390x_prow_pools | dict2items | subelements('value') }}"
++  changed_when: "'not tainted' not in pool_taint.stdout"
++  register: pool_taint
++
++- name: Set labels protected by NodeRestriction
++  ansible.builtin.command:
++    argv:
++      - kubectl
++      - --kubeconfig=/etc/kubernetes/admin.conf
++      - label
++      - nodes
++      - "{{ item.1 }}"
++      - "s390x.node-restriction.kubernetes.io/pool={{ item.0.key }}"
++  loop: "{{ s390x_prow_pools | dict2items | subelements('value') }}"
++  changed_when: "'not labeled' not in pool_label.stdout"
++  register: pool_label

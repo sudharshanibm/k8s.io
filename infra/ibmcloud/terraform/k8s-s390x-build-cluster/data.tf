@@ -40,13 +40,6 @@ data "ibm_is_security_group" "worker_sg" {
   vpc  = data.ibm_is_vpc.vpc.id
 }
 
-data "ibm_sm_arbitrary_secret" "ssh_private_key" {
-  instance_id       = var.secrets_manager_id
-  region            = var.region
-  name              = "zvsi-ssh-private-key"
-  secret_group_name = "default"
-}
-
 data "ibm_sm_arbitrary_secret" "ssh_public_key" {
   instance_id       = var.secrets_manager_id
   region            = var.region

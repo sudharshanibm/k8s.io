@@ -35,11 +35,7 @@ resource "ibm_resource_instance" "secrets_manager" {
   }
 }
 
-# Generate RSA key
-resource "tls_private_key" "private_key" {
-  algorithm = "RSA"
-  rsa_bits  = 4096
-}
+# Keep retired secret IDs without generating long-lived private keys in state.
 
 # Arbitrary secrets - reference the resource directly
 resource "ibm_sm_arbitrary_secret" "z_ssh_private_key" {
@@ -47,7 +43,7 @@ resource "ibm_sm_arbitrary_secret" "z_ssh_private_key" {
   instance_id = ibm_resource_instance.secrets_manager.guid # Direct reference
   region      = local.secrets_manager_region
   labels      = ["zvsi-ssh-private-key"]
-  payload     = tls_private_key.private_key.private_key_openssh
+  payload     = "RETIRED - use operator-managed credentials"
 }
 
 resource "ibm_sm_arbitrary_secret" "z_ssh_public_key" {
@@ -55,5 +51,5 @@ resource "ibm_sm_arbitrary_secret" "z_ssh_public_key" {
   instance_id = ibm_resource_instance.secrets_manager.guid # Direct reference
   region      = local.secrets_manager_region
   labels      = ["zvsi-ssh-public-key"]
-  payload     = tls_private_key.private_key.public_key_openssh
+  payload     = trimspace(var.build_ssh_public_key)
 }

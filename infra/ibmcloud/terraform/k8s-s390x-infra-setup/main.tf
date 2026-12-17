@@ -18,8 +18,9 @@ resource "ibm_resource_group" "build_resource_group" {
 }
 
 module "secrets_manager" {
-  source            = "./modules/secrets_manager"
-  resource_group_id = ibm_resource_group.build_resource_group.id
+  build_ssh_public_key = var.build_ssh_public_key
+  source               = "./modules/secrets_manager"
+  resource_group_id    = ibm_resource_group.build_resource_group.id
 }
 module "vpc" {
   providers = {

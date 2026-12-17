@@ -119,3 +119,12 @@ variable "api_server_port" {
   type        = number
   default     = 6443
 }
+
+variable "build_public_key_sha256" {
+  description = "SHA-256 hex digest of the trimmed public key from the operator's independent copy."
+  type        = string
+  validation {
+    condition     = can(regex("^[0-9a-f]{64}$", var.build_public_key_sha256))
+    error_message = "Provide a lowercase SHA-256 digest for the approved build public key."
+  }
+}
